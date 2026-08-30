@@ -1,0 +1,7 @@
+# Fins de ligne normalisées : LF dans le dépôt, quel que soit le système.
+* text=auto eol=lf
+*.png binary
+*.pdf binary
+
+# Généré par socle/generer-semences.js — replié dans les diffs de pull request.
+socle/semences.sql linguist-generated=true

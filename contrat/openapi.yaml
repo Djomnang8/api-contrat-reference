@@ -1,0 +1,680 @@
+openapi: 3.1.0
+
+info:
+  title: API de planification d'interventions terrain
+  version: 1.0.0
+  summary: Contrat de référence, honoré par deux implémentations indépendantes.
+  description: |
+    Cette spécification est la **source de vérité** du projet. Deux
+    implémentations la respectent — une en Node, une en Python — et une même
+    suite de conformance les valide toutes les deux.
+
+    Les règles métier portent des identifiants `R-nn` et sont détaillées dans
+    [docs/regles-metier.md](../docs/regles-metier.md). Chaque erreur renvoyée
+    par l'API cite la règle qu'elle fait respecter.
+
+    ## Conventions
+
+    - **Erreurs** : format Problem Details (RFC 9457), `application/problem+json`
+    - **Dates** : ISO 8601 en UTC, suffixe `Z`
+    - **Pagination** : `?page=&taille=`, enveloppe `{ donnees, pagination }`
+    - **Idempotence** : en-tête `Idempotency-Key` accepté sur tous les POST
+    - **Authentification** : jeton porteur, obtenu via `POST /v1/auth/jeton`
+  license:
+    name: MIT
+    identifier: MIT
+  contact:
+    name: Joyce Djomnang
+
+servers:
+  - url: http://localhost:8081/v1
+    description: Implémentation Node
+  - url: http://localhost:8082/v1
+    description: Implémentation Python
+
+tags:
+  - name: Authentification
+  - name: Interventions
+  - name: Techniciens
+  - name: Référentiel
+  - name: Statistiques
+  - name: Exploitation
+
+security:
+  - jetonPorteur: []
+
+paths:
+  # ------------------------------------------------------------- Exploitation
+  /sante:
+    get:
+      tags: [Exploitation]
+      summary: État de santé du service
+      description: Sans authentification, destiné aux sondes de supervision.
+      security: []
+      operationId: sante
+      responses:
+        '200':
+          description: Le service répond
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [statut, implementation, version, base_de_donnees]
+                properties:
+                  statut: { type: string, enum: [ok, degrade] }
+                  implementation: { type: string, examples: [node, python] }
+                  version: { type: string }
+                  base_de_donnees: { type: string, enum: [accessible, inaccessible] }
+
+  # ---------------------------------------------------------- Authentification
+  /auth/jeton:
+    post:
+      tags: [Authentification]
+      summary: Obtenir un jeton
+      security: []
+      operationId: obtenirJeton
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifiant, mot_de_passe]
+              properties:
+                identifiant: { type: string, examples: [planif] }
+                mot_de_passe: { type: string, format: password }
+      responses:
+        '200':
+          description: Jeton délivré
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jeton, type, expire_dans, role]
+                properties:
+                  jeton: { type: string }
+                  type: { type: string, const: Bearer }
+                  expire_dans: { type: integer, description: Durée de validité en secondes }
+                  role: { $ref: '#/components/schemas/Role' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '422': { $ref: '#/components/responses/EntiteInvalide' }
+
+  # ------------------------------------------------------------- Référentiel
+  /zones:
+    get:
+      tags: [Référentiel]
+      summary: Liste des zones
+      operationId: listerZones
+      responses:
+        '200':
+          description: Liste complète, non paginée
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  donnees:
+                    type: array
+                    items: { $ref: '#/components/schemas/Zone' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+  /competences:
+    get:
+      tags: [Référentiel]
+      summary: Liste des compétences
+      operationId: listerCompetences
+      responses:
+        '200':
+          description: Liste complète, non paginée
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  donnees:
+                    type: array
+                    items: { $ref: '#/components/schemas/Competence' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+  # -------------------------------------------------------------- Techniciens
+  /techniciens:
+    get:
+      tags: [Techniciens]
+      summary: Lister les techniciens
+      operationId: listerTechniciens
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Taille' }
+        - name: zone
+          in: query
+          schema: { type: string }
+          description: Code de zone
+        - name: competence
+          in: query
+          schema: { type: string }
+          description: Ne retenir que les techniciens possédant cette compétence
+        - name: actif
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: Page de techniciens
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [donnees, pagination]
+                properties:
+                  donnees:
+                    type: array
+                    items: { $ref: '#/components/schemas/Technicien' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+  /techniciens/{id}:
+    get:
+      tags: [Techniciens]
+      summary: Détail d'un technicien
+      operationId: lireTechnicien
+      parameters:
+        - { $ref: '#/components/parameters/IdentifiantChemin' }
+      responses:
+        '200':
+          description: Le technicien
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Technicien' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  # ------------------------------------------------------------ Interventions
+  /interventions:
+    get:
+      tags: [Interventions]
+      summary: Lister les interventions
+      operationId: listerInterventions
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Taille' }
+        - name: statut
+          in: query
+          schema: { $ref: '#/components/schemas/Statut' }
+        - name: priorite
+          in: query
+          schema: { $ref: '#/components/schemas/Priorite' }
+        - name: zone
+          in: query
+          schema: { type: string }
+        - name: technicien
+          in: query
+          schema: { type: string }
+        - name: tri
+          in: query
+          description: Champ de tri, préfixé de `-` pour l'ordre décroissant
+          schema:
+            type: string
+            enum: [cree_le, -cree_le, priorite, -priorite, reference, -reference]
+            default: -cree_le
+      responses:
+        '200':
+          description: Page d'interventions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [donnees, pagination]
+                properties:
+                  donnees:
+                    type: array
+                    items: { $ref: '#/components/schemas/Intervention' }
+                  pagination: { $ref: '#/components/schemas/Pagination' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '422': { $ref: '#/components/responses/EntiteInvalide' }
+
+    post:
+      tags: [Interventions]
+      summary: Créer une intervention
+      description: |
+        Rôles autorisés : `admin`, `planificateur`.
+        Une intervention est toujours créée en statut `brouillon`.
+      operationId: creerIntervention
+      parameters:
+        - { $ref: '#/components/parameters/CleIdempotence' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InterventionCreation' }
+      responses:
+        '201':
+          description: Intervention créée
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Intervention' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/DroitsInsuffisants' }
+        '422': { $ref: '#/components/responses/EntiteInvalide' }
+
+  /interventions/{id}:
+    get:
+      tags: [Interventions]
+      summary: Détail d'une intervention
+      operationId: lireIntervention
+      parameters:
+        - { $ref: '#/components/parameters/IdentifiantChemin' }
+      responses:
+        '200':
+          description: L'intervention
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Intervention' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+    patch:
+      tags: [Interventions]
+      summary: Modifier une intervention
+      description: |
+        Rôles autorisés : `admin`, `planificateur`.
+        Règle **R-05** : une intervention `terminee` ou `annulee` est immuable.
+      operationId: modifierIntervention
+      parameters:
+        - { $ref: '#/components/parameters/IdentifiantChemin' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InterventionModification' }
+      responses:
+        '200':
+          description: Intervention modifiée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Intervention' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/DroitsInsuffisants' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/EntiteInvalide' }
+
+  /interventions/{id}/assignation:
+    post:
+      tags: [Interventions]
+      summary: Assigner un technicien
+      description: |
+        Rôles autorisés : `admin`, `planificateur`.
+
+        Fait respecter trois règles, vérifiées dans cet ordre :
+        **R-07** cohérence de zone, **R-01** compétences requises,
+        **R-02** absence de chevauchement.
+      operationId: assignerIntervention
+      parameters:
+        - { $ref: '#/components/parameters/IdentifiantChemin' }
+        - { $ref: '#/components/parameters/CleIdempotence' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [technicien_id]
+              properties:
+                technicien_id: { type: string }
+      responses:
+        '200':
+          description: Technicien assigné
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Intervention' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/DroitsInsuffisants' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '409':
+          description: |
+            Une règle métier s'y oppose. Le champ `regle` indique laquelle :
+            `R-01`, `R-02` ou `R-07`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Probleme' }
+
+  /interventions/{id}/candidats:
+    get:
+      tags: [Interventions]
+      summary: Techniciens éligibles pour cette intervention
+      description: |
+        Applique les règles **R-01**, **R-02** et **R-07** et renvoie les
+        techniciens qui les satisfont tous.
+
+        L'API **propose**, elle ne décide pas : voir docs/regles-metier.md,
+        section « ce qui a été délibérément écarté ».
+      operationId: listerCandidats
+      parameters:
+        - { $ref: '#/components/parameters/IdentifiantChemin' }
+      responses:
+        '200':
+          description: Techniciens éligibles, et raison d'exclusion pour les autres
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [donnees, ecartes]
+                properties:
+                  donnees:
+                    type: array
+                    items: { $ref: '#/components/schemas/Technicien' }
+                  ecartes:
+                    type: array
+                    items:
+                      type: object
+                      required: [technicien_id, regle, motif]
+                      properties:
+                        technicien_id: { type: string }
+                        regle: { type: string, examples: ['R-01'] }
+                        motif: { type: string }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  /interventions/{id}/transition:
+    post:
+      tags: [Interventions]
+      summary: Changer l'état d'une intervention
+      description: |
+        Fait respecter **R-03** (transitions autorisées), **R-04** (planification
+        complète), **R-05** (immuabilité) et **R-09** (un technicien n'annule pas).
+
+        La clôture fige le respect du délai — règle **R-06**.
+      operationId: changerEtat
+      parameters:
+        - { $ref: '#/components/parameters/IdentifiantChemin' }
+        - { $ref: '#/components/parameters/CleIdempotence' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [statut]
+              properties:
+                statut: { $ref: '#/components/schemas/Statut' }
+                motif:
+                  type: string
+                  description: Obligatoire pour une annulation
+      responses:
+        '200':
+          description: État changé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Intervention' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '403': { $ref: '#/components/responses/DroitsInsuffisants' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+        '409': { $ref: '#/components/responses/Conflit' }
+        '422': { $ref: '#/components/responses/EntiteInvalide' }
+
+  /interventions/{id}/journal:
+    get:
+      tags: [Interventions]
+      summary: Journal d'une intervention
+      description: Trace horodatée de chaque action, dans l'ordre chronologique.
+      operationId: lireJournal
+      parameters:
+        - { $ref: '#/components/parameters/IdentifiantChemin' }
+      responses:
+        '200':
+          description: Les entrées du journal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  donnees:
+                    type: array
+                    items: { $ref: '#/components/schemas/EntreeJournal' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+        '404': { $ref: '#/components/responses/Introuvable' }
+
+  # --------------------------------------------------------------- Statistiques
+  /statistiques/sla:
+    get:
+      tags: [Statistiques]
+      summary: Respect des délais par priorité
+      description: |
+        Règle **R-06**. Seules les interventions `terminee` entrent dans le
+        calcul : une intervention annulée n'a pas été traitée, elle ne pèse pas
+        sur le taux.
+      operationId: statistiquesSla
+      parameters:
+        - name: depuis
+          in: query
+          schema: { type: string, format: date }
+        - name: jusqu_a
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Statistiques agrégées
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [global, par_priorite]
+                properties:
+                  global: { $ref: '#/components/schemas/AgregatSla' }
+                  par_priorite:
+                    type: object
+                    additionalProperties: { $ref: '#/components/schemas/AgregatSla' }
+        '401': { $ref: '#/components/responses/NonAuthentifie' }
+
+components:
+  securitySchemes:
+    jetonPorteur:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IdentifiantChemin:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Taille:
+      name: taille
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    CleIdempotence:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Rejouer un POST avec la même clé renvoie la réponse d'origine sans
+        recréer la ressource. Indispensable sur un réseau mobile instable,
+        qui est le contexte d'usage réel de cette API.
+      schema: { type: string, maxLength: 128 }
+
+  responses:
+    NonAuthentifie:
+      description: Jeton absent, invalide ou expiré
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Probleme' }
+    DroitsInsuffisants:
+      description: Le rôle ne permet pas cette action
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Probleme' }
+    Introuvable:
+      description: Ressource inexistante
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Probleme' }
+    Conflit:
+      description: Une règle métier s'oppose à l'opération
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Probleme' }
+    EntiteInvalide:
+      description: Corps ou paramètres mal formés
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Probleme' }
+
+  schemas:
+    Role:
+      type: string
+      enum: [admin, planificateur, technicien, lecture]
+
+    Statut:
+      type: string
+      enum: [brouillon, planifiee, en_cours, terminee, annulee]
+
+    Priorite:
+      type: string
+      enum: [P1, P2, P3]
+      description: 'Délais associés — P1 : 4 h, P2 : 24 h, P3 : 72 h (règle R-06)'
+
+    Zone:
+      type: object
+      required: [code, libelle]
+      properties:
+        code: { type: string, examples: ['DLA-AKW'] }
+        libelle: { type: string }
+
+    Competence:
+      type: object
+      required: [code, libelle]
+      properties:
+        code: { type: string, examples: [ELEC] }
+        libelle: { type: string }
+
+    Technicien:
+      type: object
+      required: [id, nom, email, zone_code, itinerant, actif, competences]
+      properties:
+        id: { type: string }
+        nom: { type: string }
+        email: { type: string, format: email }
+        zone_code: { type: string }
+        itinerant:
+          type: boolean
+          description: Un technicien itinérant intervient dans toutes les zones (exception à R-07)
+        actif: { type: boolean }
+        competences:
+          type: array
+          items: { type: string }
+
+    Intervention:
+      type: object
+      required: [id, reference, titre, client_id, zone_code, priorite, statut, competences_requises, cree_le]
+      properties:
+        id: { type: string }
+        reference: { type: string, examples: ['INT-2026-0001'] }
+        titre: { type: string }
+        description: { type: [string, 'null'] }
+        client_id: { type: string }
+        zone_code: { type: string }
+        priorite: { $ref: '#/components/schemas/Priorite' }
+        statut: { $ref: '#/components/schemas/Statut' }
+        technicien_id: { type: [string, 'null'] }
+        creneau_debut: { type: [string, 'null'], format: date-time }
+        creneau_fin: { type: [string, 'null'], format: date-time }
+        motif_annulation: { type: [string, 'null'] }
+        competences_requises:
+          type: array
+          items: { type: string }
+        cree_le: { type: string, format: date-time }
+        close_le: { type: [string, 'null'], format: date-time }
+        sla_respecte:
+          type: [boolean, 'null']
+          description: Figé à la clôture, jamais recalculé (règle R-06)
+
+    InterventionCreation:
+      type: object
+      required: [titre, client_id, zone_code, priorite, competences_requises]
+      properties:
+        titre: { type: string, minLength: 3, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        client_id: { type: string }
+        zone_code: { type: string }
+        priorite: { $ref: '#/components/schemas/Priorite' }
+        competences_requises:
+          type: array
+          minItems: 1
+          items: { type: string }
+        creneau_debut: { type: string, format: date-time }
+        creneau_fin: { type: string, format: date-time }
+
+    InterventionModification:
+      type: object
+      minProperties: 1
+      properties:
+        titre: { type: string, minLength: 3, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        priorite: { $ref: '#/components/schemas/Priorite' }
+        competences_requises:
+          type: array
+          minItems: 1
+          items: { type: string }
+        creneau_debut: { type: string, format: date-time }
+        creneau_fin: { type: string, format: date-time }
+
+    EntreeJournal:
+      type: object
+      required: [horodatage, acteur, action]
+      properties:
+        horodatage: { type: string, format: date-time }
+        acteur: { type: string }
+        action: { type: string, examples: [creation, assignation, transition] }
+        detail: { type: [string, 'null'] }
+
+    AgregatSla:
+      type: object
+      required: [closes, respectes, taux]
+      properties:
+        closes: { type: integer }
+        respectes: { type: integer }
+        taux:
+          type: [number, 'null']
+          description: Pourcentage arrondi à l'entier, `null` si aucune intervention close
+
+    Pagination:
+      type: object
+      required: [page, taille, total, pages]
+      properties:
+        page: { type: integer }
+        taille: { type: integer }
+        total: { type: integer }
+        pages: { type: integer }
+
+    Probleme:
+      type: object
+      description: Problem Details, RFC 9457
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          description: Code stable, exploitable par un client
+          examples: [competences_insuffisantes]
+        regle:
+          type: string
+          description: Règle métier concernée, quand il y en a une
+          examples: ['R-01']
+        erreurs:
+          type: array
+          description: Détail par champ, pour les erreurs de validation
+          items:
+            type: object
+            properties:
+              champ: { type: string }
+              message: { type: string }

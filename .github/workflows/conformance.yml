@@ -1,0 +1,107 @@
+name: Conformance
+
+# La promesse du projet est vérifiable : les deux implémentations respectent le
+# même contrat. Cette CI la vérifie à chaque poussée, sinon ce n'est qu'une
+# affirmation de README.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tracabilite:
+    name: Traçabilité règle → test → code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Échoue si une règle est documentée sans test, testée sans être
+      # documentée, ou présente dans une seule des deux implémentations.
+      - name: Chaque règle est documentée, testée et implémentée deux fois
+        run: node conformance/verifier-tracabilite.js
+
+  semences:
+    name: Jeu de semences à jour
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Régénérer les semences
+        run: node socle/generer-semences.js
+
+      - name: Vérifier qu'elles n'ont pas divergé du générateur
+        run: |
+          git diff --exit-code -- socle/semences.sql || {
+            echo "::error::socle/semences.sql diverge de son générateur."
+            echo "Correctif : lancez node socle/generer-semences.js et committez."
+            exit 1
+          }
+          echo "Le jeu de semences est à jour."
+
+  conformance:
+    name: Les deux implémentations respectent le contrat
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Aucun npm install ni pip install : le projet n'a pas de dépendance.
+      - name: Démarrer l'implémentation Node
+        run: |
+          PORT=8081 SECRET=ci node --experimental-sqlite impl-node/serveur.js &
+          echo $! > /tmp/node.pid
+
+      - name: Démarrer l'implémentation Python
+        run: |
+          PORT=8082 SECRET=ci python impl-python/serveur.py &
+          echo $! > /tmp/python.pid
+
+      - name: Attendre que les deux services répondent
+        run: |
+          for port in 8081 8082; do
+            for i in $(seq 1 30); do
+              if curl -sf "http://127.0.0.1:$port/v1/sante" > /dev/null; then
+                echo "port $port prêt"
+                break
+              fi
+              if [ "$i" = "30" ]; then
+                echo "::error::le service sur le port $port n'a jamais répondu"
+                exit 1
+              fi
+              sleep 1
+            done
+          done
+
+      - name: Exécuter la suite de conformance
+        run: node conformance/executer.js http://127.0.0.1:8081/v1 http://127.0.0.1:8082/v1
+
+      - name: Publier le rapport dans le résumé du job
+        if: always()
+        run: |
+          {
+            echo '## Rapport de conformance'
+            echo ''
+            echo '```json'
+            node conformance/executer.js http://127.0.0.1:8081/v1 http://127.0.0.1:8082/v1 --json || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Arrêter les services
+        if: always()
+        run: |
+          kill "$(cat /tmp/node.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/python.pid)" 2>/dev/null || true
