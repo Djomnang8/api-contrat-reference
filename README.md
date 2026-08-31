@@ -46,6 +46,28 @@ Traçabilité règle → test → code
 
 ---
 
+## Le projet en images
+
+### La conformance : deux implémentations, un seul contrat
+
+![Sortie du harnais de conformance : pour chacune des deux implémentations, les sept cas de test avec leur nombre d'assertions et leur durée, puis le bilan « 7/7 cas · 387/387 assertions » pour node et pour python, et la conclusion « Les 2 implémentations se comportent à l'identique sur les 7 cas ».](docs/01-conformance.png)
+
+Le même harnais interroge les deux implémentations par HTTP et vérifie qu'elles
+répondent **à l'identique** : 387 assertions chacune, 7 cas, zéro écart. C'est ce
+qui prouve que le contrat OpenAPI est la source de vérité, et non la
+documentation d'une implémentation particulière.
+
+### La traçabilité : chaque règle métier est testée
+
+![Sortie du vérificateur de traçabilité : la liste des règles métier R-01 à R-09, chacune reliée aux cas de conformance qui la couvrent, avec le nombre d'assertions correspondantes.](docs/02-tracabilite.png)
+
+Chaque règle métier écrite dans la documentation est **reliée aux tests qui la
+vérifient**. Une règle sans test est signalée, un test sans règle aussi. Sans ce
+lien, une documentation métier devient une intention pieuse au premier
+changement.
+
+---
+
 ## Pourquoi ce projet plutôt qu'une API de plus
 
 Un dépôt qui montre « une API REST en Node » prouve qu'on sait écrire du Node.
